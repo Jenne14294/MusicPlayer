@@ -9,8 +9,9 @@ import PyQt5
 
 from managers.ComponentManager import TrayIcon, ClickableSlider, SongItemWidget, MarqueeLabel
 from managers.ThreadManager import MusicPlayerThread, DownloadThread, VlcStatusWorker
-from managers.DialogManager import SearchResultsDialog, EditSongsDialog, GeminiSettingsDialog
-from managers.LyricsManager import CONFIG_FILE
+from managers.DialogManager import SearchResultsDialog, EditSongsDialog, GeminiSettingsDialog, LyricsDialog
+from managers.LyricsManager import GeminiLyricsWorker
+from managers.DataManager import CONFIG_FILE, SCRIPT_DIR
 
 # 1. 取得 PyQt5 套件的安裝路徑
 pyqt_path = os.path.dirname(PyQt5.__file__)

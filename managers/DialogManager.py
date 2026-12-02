@@ -1,5 +1,11 @@
+import os
+import json
+
 from PyQt5.QtWidgets import QPushButton, QLineEdit, QListWidget, QLabel, QHBoxLayout, QMessageBox, QDialog, QVBoxLayout, QListWidgetItem, QFileDialog, QTextBrowser, QTextEdit
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
+
+from google import genai
+from managers.DataManager import CONFIG_FILE
 
 class SearchResultsDialog(QDialog):
 	def apply_custom_theme(self):

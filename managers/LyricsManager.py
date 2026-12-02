@@ -1,14 +1,11 @@
-import os
+import json
 import sqlite3
 import requests
 
 from google import genai
 from PyQt5.QtCore import QThread, pyqtSignal
 from yt_dlp import YoutubeDL
-
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(SCRIPT_DIR, "config.json")
-DB_FILE = os.path.join(SCRIPT_DIR, "music_player.db")
+from managers.DataManager import DB_FILE
 
 
 class LyricDatabase:
