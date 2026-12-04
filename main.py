@@ -9,7 +9,7 @@ import PyQt5
 
 from managers.ComponentManager import TrayIcon, ClickableSlider, SongItemWidget, MarqueeLabel
 from managers.ThreadManager import MusicPlayerThread, DownloadThread, VlcStatusWorker
-from managers.DialogManager import SearchResultsDialog, EditSongsDialog, GeminiSettingsDialog, LyricsDialog
+from managers.DialogManager import SearchResultsDialog, EditSongsDialog, GeminiSettingsDialog, LyricsDialog, PlaylistSearchDialog, ExportPlaylistDialog
 from managers.LyricsManager import GeminiLyricsWorker
 from managers.DataManager import CONFIG_FILE, SCRIPT_DIR
 
