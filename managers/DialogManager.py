@@ -507,7 +507,6 @@ class LyricsDialog(QDialog):
 				self.close()
 				self.player_player.search_lyrics(custom_query=query)
 
-
 class SettingsDialog(QDialog):
 	def __init__(self, parent):
 		super().__init__(parent)
@@ -566,7 +565,7 @@ class SettingsDialog(QDialog):
 		layout.addLayout(form)
 
 		# 直接呼叫主視窗原本的功能
-		btn_playlist = QPushButton("📌 將目前歌單設為預設歌單")
+		btn_playlist = QPushButton("📌 選擇預設歌單檔")
 		btn_playlist.clicked.connect(self.player.set_as_default_playlist)
 		layout.addWidget(btn_playlist)
 

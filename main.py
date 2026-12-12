@@ -279,7 +279,7 @@ class YouTubePlayer(QWidget):
 
 		# 新增預設設定按鈕
 		default_settings_layout = QHBoxLayout()
-		self.btn_set_def_playlist = QPushButton("📌 設為預設歌單")
+		self.btn_set_def_playlist = QPushButton("📌 選擇預設歌單檔")
 		self.btn_set_def_playlist.clicked.connect(self.set_as_default_playlist)
 		default_settings_layout.addWidget(self.btn_set_def_playlist)
 
@@ -686,24 +686,18 @@ class YouTubePlayer(QWidget):
 			print(f"儲存設定失敗: {e}")
 
 	def set_as_default_playlist(self):
-		"""將目前的播放清單儲存為預設歌單 (m3u)"""
-		if not self.playlist:
-			QMessageBox.warning(self, "失敗", "播放清單是空的，無法設為預設。")
-			return
+		"""選擇一個現有的歌單檔（.m3u）設為預設歌單，只記錄路徑，不產生新檔案"""
+		path, _ = QFileDialog.getOpenFileName(
+			self,
+			"選擇要設為預設的歌單",
+			"",
+			"播放清單 (*.m3u)"
+		)
+		if not path:
+			return  # 使用者取消
 
-		# 修正：使用絕對路徑確保儲存成功
-		default_m3u = os.path.join(SCRIPT_DIR, "default_playlist.m3u")
-		try:
-			with open(default_m3u, "w", encoding="utf-8") as f:
-				f.write("#EXTM3U\n")
-				for item in self.playlist:
-					f.write(f"#EXTINF:-1,{item['title']}\n")
-					f.write(f"{item['url']}\n")
-			
-			self.update_config("default_playlist_path", default_m3u)
-			QMessageBox.information(self, "成功", f"已將當前歌單儲存並設為預設啟動歌單。\n檔案位置：{default_m3u}")
-		except Exception as e:
-			QMessageBox.critical(self, "錯誤", f"無法儲存預設歌單至 {default_m3u}：\n{e}")
+		self.update_config("default_playlist_path", path)
+		QMessageBox.information(self, "成功", f"已將預設歌單設定為：\n{path}")
 
 	def set_as_default_volume(self):
 		"""將目前的音量設為預設音量"""

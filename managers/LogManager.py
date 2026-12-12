@@ -1,19 +1,10 @@
-
-import os
-import sys
 import logging
 from logging.handlers import RotatingFileHandler
 
-
+from managers.DataManager import LOG_FILE
 class LogManager:
     def __init__(self):
-        # EXE 和 Python 執行時，都將 log.txt 放在程式所在目錄
-        if getattr(sys, 'frozen', False):
-            base_dir = os.path.dirname(sys.executable)
-        else:
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-        self.log_path = os.path.join(base_dir, 'log.txt')
+        self.log_path = LOG_FILE
 
         # 每次啟動清空 log
         try:
