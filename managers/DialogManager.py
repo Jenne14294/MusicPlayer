@@ -1,11 +1,12 @@
 import os
 import json
 
-from PyQt5.QtWidgets import QPushButton, QLineEdit, QListWidget, QLabel, QHBoxLayout, QMessageBox, QDialog, QVBoxLayout, QListWidgetItem, QFileDialog, QTextBrowser, QTextEdit
+from PyQt5.QtWidgets import QPushButton, QLineEdit, QListWidget, QLabel, QHBoxLayout, QMessageBox, QDialog, QVBoxLayout, QListWidgetItem, QFileDialog, QTextBrowser, QTextEdit, QFormLayout, QSpinBox
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 
 from google import genai
 from managers.DataManager import CONFIG_FILE
+from managers.LogManager import log
 
 class SearchResultsDialog(QDialog):
 	def apply_custom_theme(self):
@@ -125,7 +126,7 @@ class EditSongsDialog(QDialog):
 		self.resize(400, 180)
 		self.apply_custom_theme()
 
-		self.parent = parent
+		self.player = parent
 		self.idx = idx
 		self.now_song = parent.playlist[idx] if parent else {"title": "", "url": ""}
 
@@ -173,11 +174,11 @@ class EditSongsDialog(QDialog):
 	def save_changes(self):
 		new_title = self.title_edit.text().strip()
 		new_url = self.url_edit.text().strip()
-		if self.parent:
-			self.parent.playlist[self.idx]["title"] = new_title
-			self.parent.playlist[self.idx]["url"] = new_url
+		if self.player:
+			self.player.playlist[self.idx]["title"] = new_title
+			self.player.playlist[self.idx]["url"] = new_url
 			# 更新顯示
-			self.parent.list_widget.item(self.idx).setText(new_title)
+			self.player.list_widget.item(self.idx).setText(new_title)
 		self.accept()
 
 	def preview(self):
@@ -429,7 +430,7 @@ class LyricsDialog(QDialog):
 		super().__init__(parent)
 		self.raw_title = raw_title
 		self.url = url
-		self.parent_player = parent
+		self.player_player = parent
 		self.setWindowTitle(f"歌詞 - {raw_title}")
 		self.resize(500, 750)
 
@@ -502,6 +503,96 @@ class LyricsDialog(QDialog):
 		from PyQt5.QtWidgets import QInputDialog
 		query, ok = QInputDialog.getText(self, "手動搜尋", "請輸入歌手與歌名關鍵字：", QLineEdit.Normal, self.raw_title)
 		if ok and query:
-			if self.parent_player:
+			if self.player_player:
 				self.close()
-				self.parent_player.search_lyrics(custom_query=query)
+				self.player_player.search_lyrics(custom_query=query)
+
+
+class SettingsDialog(QDialog):
+	def __init__(self, parent):
+		super().__init__(parent)
+		self.player = parent
+		self.setWindowTitle("設定")
+		self.resize(380, 240)
+		self.setStyleSheet("""
+		QWidget {
+			background-color: #1e1e2f;
+			color: #ffffff;
+			font-family: "Microsoft JhengHei";
+			font-size: 14px;
+		}
+		QPushButton {
+			background-color: #2e2e3f;
+			border: 1px solid #555;
+			border-radius: 6px;
+			padding: 6px;
+		}
+		QPushButton:hover { background-color: #3e3e5f; }
+		QPushButton:pressed { background-color: #5e5e7f; }
+		QSpinBox {
+			background-color: #2a2a3a;
+			border: 1px solid #555;
+			border-radius: 4px;
+			padding: 4px;
+		}
+		""")
+
+		config = parent.get_gemini_config()
+		layout = QVBoxLayout(self)
+
+		form = QFormLayout()
+
+		# 自動重試次數
+		self.retry_spin = QSpinBox()
+		self.retry_spin.setRange(0, 10)
+		self.retry_spin.setValue(config.get("max_retries", parent.max_retries))
+		self.retry_spin.setToolTip("0 = 不重試，失敗直接跳過")
+		form.addRow("失敗自動重試次數：", self.retry_spin)
+
+		# 預設音量
+		self.volume_spin = QSpinBox()
+		self.volume_spin.setRange(0, 100)
+		self.volume_spin.setSuffix(" %")
+		self.volume_spin.setValue(config.get("default_volume", 70))
+		btn_current_vol = QPushButton("用目前音量")
+		btn_current_vol.clicked.connect(
+			lambda: self.volume_spin.setValue(self.player.volume_slider.value())
+		)
+		vol_row = QHBoxLayout()
+		vol_row.addWidget(self.volume_spin)
+		vol_row.addWidget(btn_current_vol)
+		form.addRow("預設音量：", vol_row)
+
+		layout.addLayout(form)
+
+		# 直接呼叫主視窗原本的功能
+		btn_playlist = QPushButton("📌 將目前歌單設為預設歌單")
+		btn_playlist.clicked.connect(self.player.set_as_default_playlist)
+		layout.addWidget(btn_playlist)
+
+		btn_gemini = QPushButton("🤖 Gemini API 設定")
+		btn_gemini.clicked.connect(self.player.open_gemini_settings)
+		layout.addWidget(btn_gemini)
+
+		layout.addStretch()
+
+		# 儲存 / 取消
+		btn_row = QHBoxLayout()
+		btn_save = QPushButton("儲存")
+		btn_cancel = QPushButton("取消")
+		btn_save.clicked.connect(self.save_settings)
+		btn_cancel.clicked.connect(self.reject)
+		btn_row.addWidget(btn_save)
+		btn_row.addWidget(btn_cancel)
+		layout.addLayout(btn_row)
+
+	def save_settings(self):
+		retries = self.retry_spin.value()
+		volume = self.volume_spin.value()
+
+		self.player.update_config("max_retries", retries)
+		self.player.update_config("default_volume", volume)
+		self.player.max_retries = retries   # 立即生效，不用重啟
+
+		log.info("Settings", f"設定已儲存：重試 {retries} 次、預設音量 {volume}")
+		self.accept()

@@ -1,6 +1,5 @@
 import sys
 import random
-import time
 import os
 import vlc
 import json
@@ -9,9 +8,10 @@ import PyQt5
 
 from managers.ComponentManager import TrayIcon, ClickableSlider, SongItemWidget, MarqueeLabel
 from managers.ThreadManager import MusicPlayerThread, DownloadThread, VlcStatusWorker
-from managers.DialogManager import SearchResultsDialog, EditSongsDialog, GeminiSettingsDialog, LyricsDialog, PlaylistSearchDialog, ExportPlaylistDialog
+from managers.DialogManager import SearchResultsDialog, EditSongsDialog, GeminiSettingsDialog, LyricsDialog, PlaylistSearchDialog, ExportPlaylistDialog, SettingsDialog, PlaylistLoader
 from managers.LyricsManager import GeminiLyricsWorker
 from managers.DataManager import CONFIG_FILE, SCRIPT_DIR
+from managers.LogManager import log
 
 # 1. 取得 PyQt5 套件的安裝路徑
 pyqt_path = os.path.dirname(PyQt5.__file__)
@@ -31,7 +31,7 @@ else:
 
 
 from PyQt5.QtWidgets import QApplication, QWidget, QPushButton, QLineEdit, QListWidget, QLabel, QGridLayout, QSystemTrayIcon, QMenu, QAction, QHBoxLayout, QMessageBox, QDialog, QListWidgetItem, QFileDialog, QProgressDialog
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QIcon, QCursor
 
 
@@ -51,18 +51,13 @@ vlc_args = [
 	# 這個比 compressor 簡單粗暴，會自動把太小聲的拉大，太大聲的壓下去
 	"--audio-filter=normvol",
 	"--norm-max-level=2.0",   # 增強級別，數字越大提昇越多 (預設是 2.0，可以調成 3.0 或 4.0 試試)
-	
-	# 方法 B：如果你還是想用 Compressor，請把參數改激進一點
-	# "--audio-filter=compressor",
-	# "--compressor-rms-peak=0",
-	# "--compressor-ratio=5.0",      # 壓縮比率調高一點
-	# "--compressor-threshold=-25",  # 門檻降到 -25dB，讓小聲的音樂也能觸發壓縮器
-	# "--compressor-knee=1.0",
-	# "--compressor-makeup-gain=15.0" # 暴力拉高 15dB，這樣小聲的音樂就會明顯變大聲
 ]
 
 
 class YouTubePlayer(QWidget):
+	end_signal = pyqtSignal()
+	error_signal = pyqtSignal()
+
 	def apply_custom_theme(self):
 		self.setStyleSheet("""
 		QWidget {
@@ -110,13 +105,16 @@ class YouTubePlayer(QWidget):
 
 	def __init__(self):
 		super().__init__()
+		log.info("Main", "播放器初始化")
 		self.setWindowTitle("YouTube 音樂播放器")
 		self.setGeometry(300, 200, 500, 550)
 		icon_path = "icon.ico"
 		self.setWindowIcon(QIcon(icon_path))
 
+
 		self.tray_icon = TrayIcon(icon_path, self)
 		self.tray_icon.show()
+
 
 		self.playlist = []
 		self.current_index = 0
@@ -124,9 +122,34 @@ class YouTubePlayer(QWidget):
 		self.loop = False
 		self.instance = vlc.Instance(vlc_args)
 		self.player = self.instance.media_player_new()
+
+
+		self.event_manager = self.player.event_manager()
+		self.event_manager.event_attach(
+			vlc.EventType.MediaPlayerEndReached,
+			lambda event: self.end_signal.emit()
+		)
+		self.end_signal.connect(self.handle_media_end)
+		self.event_manager.event_attach(
+			vlc.EventType.MediaPlayerEncounteredError,
+			lambda event: self.error_signal.emit()
+		)
+		self.error_signal.connect(self.on_vlc_error)
+
+		
 		self.temp_filepath = None
 		self.seeking = False
 		self.is_handling_end = False
+		self.last_current = 0
+		self.last_length = 0
+		self.max_retries = 2          # 預設重試次數，啟動時會被設定檔覆蓋
+		self.retry_count = 0          # 目前這首歌已重試幾次
+		self.consecutive_skips = 0
+		self.is_handling_error = False
+		self.watchdog = QTimer(self)
+		self.watchdog.setSingleShot(True)
+		self.watchdog.timeout.connect(self.on_watchdog_timeout)
+
 
 		self.init_ui()
 		self.apply_custom_theme()
@@ -137,6 +160,7 @@ class YouTubePlayer(QWidget):
 		self.status_worker.status_updated.connect(self.update_status)
 		# 開始執行緒
 		self.status_worker.start()
+		log.info("Main", "VLC 狀態監控執行緒已啟動")
 
 		# 載入預設設定 (音量與歌單詢問)
 		QTimer.singleShot(500, self.load_default_settings)
@@ -262,6 +286,10 @@ class YouTubePlayer(QWidget):
 		self.btn_set_def_vol = QPushButton("🔊 設為預設音量")
 		self.btn_set_def_vol.clicked.connect(self.set_as_default_volume)
 		default_settings_layout.addWidget(self.btn_set_def_vol)
+
+		self.btn_open_settings = QPushButton("⚙️ 開啟設定介面")
+		self.btn_open_settings.clicked.connect(self.open_settings_gui)
+		default_settings_layout.addWidget(self.btn_open_settings)
 
 		layout.addLayout(default_settings_layout, 7, 0, 1, 3)
 
@@ -410,8 +438,7 @@ class YouTubePlayer(QWidget):
 			self.list_widget.scrollToItem(item)   # <-- 自動捲到指定歌曲
 
 	def edit_select_song(self, idx):
-		dialog = EditSongsDialog(idx, self)
-		dialog.exec_()
+		EditSongsDialog(self, idx).exec_()
 
 	def download_select_song(self, idx):
 		url = self.playlist[idx]['url']
@@ -439,8 +466,10 @@ class YouTubePlayer(QWidget):
 
 	def on_download_finished(self, success, message):
 		if success:
+			log.info("Main", f"下載完成：{message}")
 			QMessageBox.information(self, "下載完成", f"音樂已儲存到：\n{message}")
 		else:
+			log.error("Main", f"下載失敗：{message}")
 			QMessageBox.warning(self, "下載失敗", f"發生錯誤：\n{message}")
 
 
@@ -459,10 +488,15 @@ class YouTubePlayer(QWidget):
 		if not self.playlist:
 			return
 
+		# 替換媒體期間忽略舊媒體可能延遲送達的 EndReached 事件
+		self.is_handling_end = True
 		self.player.stop()
+		self.last_current = 0
+		self.last_length = 0
 		self.cleanup_temp_file()
 
 		entry = self.playlist[self.current_index]
+		log.info("Main", f"準備播放：{entry['title']} | {entry['url']}")
 		self.current_title.setText(f"{entry['title']}")
 		self.list_widget.setCurrentRow(self.current_index)
 		self.temp_filepath = None
@@ -475,25 +509,88 @@ class YouTubePlayer(QWidget):
 
 		self.update_playlist_status()  # 更新播放清單顯示
 
-	def handle_play_success(self, media_path, is_downloaded=False):
+	def handle_media_end(self):
+		if not self.playlist or self.is_handling_end:
+			return
+
+		self.is_handling_end = True
+		if self.loop:
+			self.play_music()
+		else:
+			self.play_next()
+
+	def handle_play_success(self, media_path, is_downloaded=False, http_headers=None):
 		# 串流（http）或本地檔案都可以用 media_new
 		if not os.path.exists(media_path):
 			if not media_path.startswith("http"):
 				QMessageBox.critical(self, "錯誤", f"無法播放 {media_path}，\n請確認網址或檔案路徑是否正確。")
+				self.is_handling_end = False
 				return
 
-		# 這裡加上 self. ，讓它變成實例變數，常駐在記憶體中！
 		self.current_media = self.instance.media_new(media_path)
+
+		# yt-dlp 擷取串流時取得的 HTTP 標頭，交給 VLC 使用。
+		# VLC 的 HTTP access 支援 user-agent / referrer 這兩項選項。
+		if media_path.startswith("http"):
+			headers = http_headers or {}
+			user_agent = headers.get("User-Agent") or headers.get("user-agent")
+			referrer = headers.get("Referer") or headers.get("referer") or "https://www.youtube.com/"
+			if user_agent:
+				self.current_media.add_option(f":http-user-agent={user_agent}")
+			if referrer:
+				self.current_media.add_option(f":http-referrer={referrer}")
+
 		self.player.set_media(self.current_media)
 		self.player.play()
+		self.watchdog.start(8000)
+		log.info("Main", f"已交由 VLC 播放：{self.playlist[self.current_index]['title']}")
+		self.is_handling_end = False
 		
 		# 如果是下載的檔案，記得保存 temp 檔路徑以便清理
 		if not media_path.startswith("http") and is_downloaded:
 			self.temp_filepath = media_path
 
 	def handle_play_failed(self, msg):
-		QMessageBox.critical(self, "錯誤", f"無法播放\n{msg}")
-		# 你也可以彈出 QMessageBox 或更新 UI 顯示錯誤
+		self.handle_playback_error(msg)
+
+	def on_vlc_error(self):
+		self.handle_playback_error("VLC 播放錯誤（可能是 HTTP 403）")
+
+	def on_watchdog_timeout(self):
+		state = self.player.get_state()
+		if state not in (vlc.State.Playing, vlc.State.Paused):
+			self.handle_playback_error(f"逾時未開始播放（VLC 狀態：{state}）")
+
+	def handle_playback_error(self, reason):
+		if not self.playlist or self.is_handling_error:
+			return
+		self.is_handling_error = True
+		self.watchdog.stop()
+
+		entry = self.playlist[self.current_index]
+
+		if self.retry_count < self.max_retries:
+			self.retry_count += 1
+			log.error("Main", f"播放失敗（{reason}），第 {self.retry_count}/{self.max_retries} 次重試：{entry['title']}")
+			QTimer.singleShot(1000, self._retry_play)
+			return
+
+		log.error("Main", f"重試 {self.max_retries} 次仍失敗，跳過：{entry['title']} | {entry['url']} | 原因：{reason}")
+		self.retry_count = 0
+		self.consecutive_skips += 1
+		self.is_handling_error = False
+
+		if self.consecutive_skips >= len(self.playlist):
+			log.error("Main", "整份歌單連續播放失敗，已停止自動跳歌")
+			self.consecutive_skips = 0
+			self.tray_icon.showMessage("YouTube 音樂播放器", "連續多首播放失敗，已停止。", QSystemTrayIcon.Warning, 5000)
+			return
+
+		QTimer.singleShot(500, self.play_next)
+
+	def _retry_play(self):
+		self.is_handling_error = False
+		self.play_music()
 
 
 
@@ -519,20 +616,18 @@ class YouTubePlayer(QWidget):
 
 
 	def play_next(self):
-		self.is_handling_end = True  # 主動切歌時也設為 True
-		self.cleanup_temp_file()
-
 		if not self.playlist:
 			return
-		
+
+		self.retry_count = 0
 		self.current_index = (self.current_index + 1) % len(self.playlist)
 		self.play_music()
-		QTimer.singleShot(1500, self.reset_end_flag)
 
 	def play_prev(self):
-		self.cleanup_temp_file()
 		if not self.playlist:
 			return
+
+		self.retry_count = 0
 		self.current_index = (self.current_index - 1 + len(self.playlist)) % len(self.playlist)
 		self.play_music()
 
@@ -616,6 +711,9 @@ class YouTubePlayer(QWidget):
 		self.update_config("default_volume", current_vol)
 		QMessageBox.information(self, "成功", f"已將預設音量設為 {current_vol}%。")
 
+	def open_settings_gui(self):
+		SettingsDialog(self).exec_()
+
 	def load_default_settings(self):
 		"""啟動時載入預設設定"""
 		config = self.get_gemini_config()
@@ -634,6 +732,8 @@ class YouTubePlayer(QWidget):
 			)
 			if reply == QMessageBox.Yes:
 				self.load_playlist_from_file([playlist_path])
+
+		self.max_retries = config.get("max_retries", 2)
 
 	def search_lyrics(self, selected_index=None, custom_query=None):
 		if isinstance(selected_index, bool):
@@ -749,6 +849,7 @@ class YouTubePlayer(QWidget):
 		row = self.list_widget.currentRow() if idx is None else idx
 		
 		if row != -1:
+			self.retry_count = 0
 			self.current_index = row
 			self.pause_button.setText("⏯️ 暫停")
 			self.play_music()
@@ -764,22 +865,15 @@ class YouTubePlayer(QWidget):
 	def update_status(self, current, length, state):
 		if not self.playlist:
 			return 
-		
-		# 這裡不需要再寫 self.player.get_state() 了，直接用傳進來的 state
+
+		if state == vlc.State.Playing:
+			self.watchdog.stop()
+			self.retry_count = 0
+			self.consecutive_skips = 0
+			self.last_current, self.last_length = current, length
 		
 		entry = self.playlist[self.current_index]
 		title = entry['title']
-
-		# 限制觸發 Ended 的冷卻期 + 單次處理
-		if state == vlc.State.Ended and not self.is_handling_end:
-			self.is_handling_end = True
-			self.end_handled_time = time.time()
-			self.cleanup_temp_file()
-			if self.loop:
-				self.play_music()
-			else:
-				self.play_next()
-			QTimer.singleShot(1500, self.reset_end_flag)
 
 		if not self.seeking:
 			# 這裡也不用 self.player.get_time() 了，直接用傳進來的 current, length
@@ -797,13 +891,6 @@ class YouTubePlayer(QWidget):
 			self.tray_icon.update_status(title, current_time, total_time)
 
 
-
-	def reset_end_flag(self):
-		# 只有在 VLC 狀態為 Playing、Paused 等有效狀態才解鎖
-		if self.player.get_state() not in [vlc.State.Ended, vlc.State.Error]:
-			self.is_handling_end = False
-		else:
-			QTimer.singleShot(500, self.reset_end_flag)
 
 	def closeEvent(self, event):
 		reply = QMessageBox.question(
@@ -835,6 +922,7 @@ class YouTubePlayer(QWidget):
 
 	def quit_app(self):
 			"""結束程式，清理資源"""
+			log.info("Main", "播放器正在關閉")
 			self.tray_icon.hide()
 			self.status_worker.stop()
 			QApplication.quit()
