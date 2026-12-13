@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import QPushButton, QLineEdit, QListWidget, QLabel, QHBoxLa
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 
 from google import genai
+from yt_dlp import YoutubeDL
 from managers.DataManager import CONFIG_FILE
 from managers.LogManager import log
 
@@ -211,23 +212,18 @@ class PlaylistLoader(QThread):
 		playlist = []
 
 		ydl_opts = {
-			'extract_flat': True,
+			'extract_flat': 'in_playlist',
 			'skip_download': True,
 			'quiet': True,
-			'ignoreerrors': True,
-			'noplaylist': False
+			'noplaylist': False,
 		}
 
 		with YoutubeDL(ydl_opts) as ydl:
 			try:
 				if self.url.startswith("https://"):
 					self.url = self.normalize_url(self.url)
-					print(self.url)
 					info = ydl.extract_info(self.url, download=False)
-					
-					print(info.keys())
-					print(info.get('title'))
-					print(info.get('entries'))
+
 				else:
 					self.is_keyword = True
 					info = ydl.extract_info(
