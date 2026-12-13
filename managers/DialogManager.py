@@ -322,9 +322,9 @@ class ExportPlaylistDialog(QDialog):
 			with open(path, "w", encoding="utf-8") as f:
 				f.write("#EXTM3U\n")
 				
-			for item in self.playlist:
-				f.write(f"#EXTINF:-1,{item['title']}\n")
-				f.write(f"{item['url']}\n")
+				for item in self.playlist:
+					f.write(f"#EXTINF:-1,{item['title']}\n")
+					f.write(f"{item['url']}\n")
 	
 			QMessageBox.information(self, "匯出成功", f"播放清單已儲存到：\n{path}")
 		except Exception as e:
